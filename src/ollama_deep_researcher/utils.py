@@ -5,7 +5,8 @@ from typing import Dict, Any, List, Union, Optional
 
 from markdownify import markdownify
 from langsmith import traceable
-from tavily import TavilyClient
+from langchain_community.tools.tavily_search import TavilySearchResults
+
 from duckduckgo_search import DDGS
 
 from langchain_community.utilities import SearxSearchWrapper
@@ -167,7 +168,7 @@ def duckduckgo_search(query: str, max_results: int = 3, fetch_full_page: bool = 
             - results (list): List of search result dictionaries, each containing:
                 - title (str): Title of the search result
                 - url (str): URL of the search result
-                - content (str): Snippet/summary of the content
+                - content (str): Snippet/report of the content
                 - raw_content (str or None): Full page content if fetch_full_page is True,
                                             otherwise same as content
     """
@@ -203,6 +204,52 @@ def duckduckgo_search(query: str, max_results: int = 3, fetch_full_page: bool = 
         print(f"Error in DuckDuckGo search: {str(e)}")
         print(f"Full error details: {type(e).__name__}")
         return {"results": []}
+@traceable
+def google_cse_search(query: str, max_results: int = 3, fetch_full_page: bool = False) -> Dict[str, List[Dict[str, Any]]]:
+    """
+    Search the web using Google Custom Search API and return formatted results.
+    Requires GOOGLE_API_KEY and GOOGLE_CSE_ID in the environment.
+
+    Args:
+        query (str): Search query
+        max_results (int): Number of results
+        fetch_full_page (bool): Whether to fetch full page content from URLs
+
+    Returns:
+        Dict[str, List[Dict[str, Any]]]: List of search result dicts
+    """
+    from googleapiclient.discovery import build
+
+    api_key = os.environ.get("GOOGLE_API_KEY")
+    cse_id = os.environ.get("GOOGLE_CSE_ID")
+
+    if not api_key or not cse_id:
+        raise ValueError("Missing GOOGLE_API_KEY or GOOGLE_CSE_ID in environment.")
+
+    service = build("customsearch", "v1", developerKey=api_key)
+    response = service.cse().list(q=query, cx=cse_id, num=max_results).execute()
+
+    results = []
+    for item in response.get("items", []):
+        title = item.get("title")
+        url = item.get("link")
+        content = item.get("snippet")
+
+        if not all([title, url, content]):
+            continue
+
+        raw_content = content
+        if fetch_full_page:
+            raw_content = fetch_raw_content(url)
+
+        results.append({
+            "title": title,
+            "url": url,
+            "content": content,
+            "raw_content": raw_content
+        })
+
+    return {"results": results}
 
 @traceable
 def searxng_search(query: str, max_results: int = 3, fetch_full_page: bool = False) -> Dict[str, List[Dict[str, Any]]]:
@@ -224,7 +271,7 @@ def searxng_search(query: str, max_results: int = 3, fetch_full_page: bool = Fal
             - results (list): List of search result dictionaries, each containing:
                 - title (str): Title of the search result
                 - url (str): URL of the search result
-                - content (str): Snippet/summary of the content
+                - content (str): Snippet/report of the content
                 - raw_content (str or None): Full page content if fetch_full_page is True,
                                            otherwise same as content
     """
@@ -257,7 +304,7 @@ def searxng_search(query: str, max_results: int = 3, fetch_full_page: bool = Fal
     return {"results": results}
     
 @traceable
-def tavily_search(query: str, fetch_full_page: bool = True, max_results: int = 3) -> Dict[str, List[Dict[str, Any]]]:
+def tavily_search(query: str, fetch_full_page: bool = True, max_results: int = 5) -> Dict[str, List[Dict[str, Any]]]:
     """
     Search the web using the Tavily API and return formatted results.
     
@@ -275,7 +322,7 @@ def tavily_search(query: str, fetch_full_page: bool = True, max_results: int = 3
             - results (list): List of search result dictionaries, each containing:
                 - title (str): Title of the search result
                 - url (str): URL of the search result
-                - content (str): Snippet/summary of the content
+                - content (str): Snippet/report of the content
                 - raw_content (str or None): Full content of the page if available and 
                                             fetch_full_page is True
     """
